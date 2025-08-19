@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Zombie Shooter</title>
+  <style>
+    body { margin: 0; overflow: hidden; background: #000; }
+    canvas { display: block; }
+    #blocker {
+      position: absolute; width: 100%; height: 100%;
+      background: rgba(0,0,0,0.7); display: flex; justify-content: center; align-items: center;
+      color: white; font-size: 24px; cursor: pointer;
+    }
+    #instructions { text-align: center; }
+    #crosshair {
+      position: absolute; top: 50%; left: 50%;
+      width: 10px; height: 10px; border: 2px solid white; border-radius: 50%;
+      transform: translate(-50%,-50%);
+    }
+    #ui { position: absolute; bottom: 20px; left: 20px; color: #ff0000; font-size: 28px; }
+    #game-over {
+      position: absolute; width: 100%; height: 100%; display: none;
+      justify-content: center; align-items: center; flex-direction: column;
+      background: rgba(100,0,0,0.7); color: white;
+    }
+    #game-over h1 { font-size: 72px; margin: 0; color: red; }
+    #restart-button {
+      margin-top: 20px; padding: 10px 20px; font-size: 20px; background: red; color: white;
+      border: 2px solid white; border-radius: 10px; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div id="blocker">
+    <div id="instructions">
+      <h1>ZOMBIE SHOOTER</h1>
+      <p>WASD to move, Mouse to look, Click to shoot, R to reload</p>
+      <p>Click to start</p>
+    </div>
+  </div>
+  <div id="crosshair"></div>
+  <div id="ui">
+    <div id="ammo">AMMO: 30 / 90</div>
+    <div id="health">HP: 100</div>
+  </div>
+  <div id="game-over">
+    <h1>YOU DIED</h1>
+    <p id="final-score"></p>
+    <button id="restart-button">RESTART</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.module.js";
+    import { PointerLockControls } from "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/jsm/controls/PointerLockControls.js";
+
+    // --- Scene ---
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x222222);
+    scene.fog = new THREE.Fog(0x222222, 10, 50);
+    const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.1, 1000);
+    const renderer = new THREE.WebGLRenderer({antialias: true});
+    renderer.setSize(innerWidth, innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    // --- Lighting ---
+    scene.add(new THREE.AmbientLight(0xffffff, 0.3));
+    const light = new THREE.DirectionalLight(0xffffff, 0.8);
+    light.position.set(10,20,10);
+    scene.add(light);
+
+    // --- Ground ---
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(100,100), new THREE.MeshStandardMaterial({color:0x555555}));
+    ground.rotation.x = -Math.PI/2;
+    scene.add(ground);
+
+    // --- Walls (map boundaries) ---
+    const walls = [];
+    const wallMaterial = new THREE.MeshStandardMaterial({color:0x3333aa});
+    function createWall(x,z,width,height){
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(width,4,height), wallMaterial);
+      wall.position.set(x,2,z);
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      scene.add(wall);
+      walls.push(wall);
+    }
+    // Simple square arena
+    createWall(0,-50,100,1);
+    createWall(0,50,100,1);
+    createWall(-50,0,1,100);
+    createWall(50,0,1,100);
+
+    // --- Controls ---
+    const controls = new PointerLockControls(camera, document.body);
+    document.getElementById("blocker").addEventListener("click", ()=>controls.lock());
+    controls.addEventListener("lock", ()=>{
+      document.getElementById("blocker").style.display="none";
+    });
+    controls.addEventListener("unlock", ()=>{
+      document.getElementById("blocker").style.display="flex";
+    });
+    scene.add(controls.getObject());
+
+    // --- Player state ---
+    let moveForward=false, moveBackward=false, moveLeft=false, moveRight=false;
+    const velocity = new THREE.Vector3();
+    const direction = new THREE.Vector3();
+    let health=100, clip=30, reserve=90, canShoot=true, isReloading=false;
+    let survival=0;
+
+    // --- Gun ---
+    const gun = new THREE.Mesh(new THREE.BoxGeometry(0.2,0.2,0.6), new THREE.MeshStandardMaterial({color:0x222222}));
+    gun.position.set(0.4,-0.3,-1);
+    camera.add(gun);
+
+    // --- Zombies ---
+    const zombies=[];
+    const zMat=new THREE.MeshStandardMaterial({color:0x228822});
+    function spawnZombie(){
+      const geo=new THREE.CapsuleGeometry(0.5,1,4,8);
+      const z=new THREE.Mesh(geo,zMat);
+      const angle=Math.random()*Math.PI*2, r=20+Math.random()*20;
+      z.position.set(Math.cos(angle)*r,1,Math.sin(angle)*r);
+      z.health=100;
+      scene.add(z); zombies.push(z);
+    }
+    setInterval(spawnZombie,4000);
+
+    // --- UI ---
+    function updateUI(){
+      document.getElementById("ammo").textContent=`AMMO: ${clip} / ${reserve}`;
+      document.getElementById("health").textContent=`HP: ${Math.max(0,Math.floor(health))}`;
+    }
+
+    // --- Events ---
+    document.addEventListener("keydown",(e)=>{
+      if(e.code==="KeyW")moveForward=true;
+      if(e.code==="KeyS")moveBackward=true;
+      if(e.code==="KeyA")moveLeft=true;
+      if(e.code==="KeyD")moveRight=true;
+      if(e.code==="KeyR" && !isReloading) reload();
+    });
+    document.addEventListener("keyup",(e)=>{
+      if(e.code==="KeyW")moveForward=false;
+      if(e.code==="KeyS")moveBackward=false;
+      if(e.code==="KeyA")moveLeft=false;
+      if(e.code==="KeyD")moveRight=false;
+    });
+    document.addEventListener("mousedown",()=>{
+      if(canShoot && !isReloading && clip>0){
+        shoot();
+      }
+    });
+
+    // --- Shooting ---
+    function shoot(){
+      canShoot=false; clip--; updateUI();
+      const ray=new THREE.Raycaster();
+      ray.setFromCamera({x:0,y:0}, camera);
+      const hits=ray.intersectObjects(zombies);
+      if(hits.length>0){
+        const z=hits[0].object; z.health-=35;
+        if(z.health<=0){
+          scene.remove(z); zombies.splice(zombies.indexOf(z),1);
+        }
+      }
+      setTimeout(()=>canShoot=true,200);
+    }
+    function reload(){
+      isReloading=true;
+      setTimeout(()=>{
+        const need=30-clip;
+        const give=Math.min(need,reserve);
+        clip+=give; reserve-=give;
+        isReloading=false; updateUI();
+      },1500);
+    }
+
+    // --- Game Over ---
+    function gameOver(){
+      controls.unlock();
+      document.getElementById("game-over").style.display="flex";
+      document.getElementById("final-score").textContent=`You survived ${Math.floor(survival)}s`;
+    }
+    document.getElementById("restart-button").addEventListener("click",()=>location.reload());
+
+    // --- Animate ---
+    const clock=new THREE.Clock();
+    function animate(){
+      requestAnimationFrame(animate);
+      const dt=clock.getDelta(); survival+=dt;
+      if(controls.isLocked){
+        // movement
+        velocity.x-=velocity.x*10*dt;
+        velocity.z-=velocity.z*10*dt;
+        direction.z=Number(moveForward)-Number(moveBackward);
+        direction.x=Number(moveRight)-Number(moveLeft);
+        direction.normalize();
+        if(moveForward||moveBackward) velocity.z-=direction.z*40*dt;
+        if(moveLeft||moveRight) velocity.x-=direction.x*40*dt;
+
+        const prevPos=controls.getObject().position.clone();
+        controls.moveRight(-velocity.x*dt);
+        controls.moveForward(-velocity.z*dt);
+
+        // collision with walls
+        for(const wall of walls){
+          const dist=wall.position.distanceTo(controls.getObject().position);
+          if(dist<2){ // simple stop
+            controls.getObject().position.copy(prevPos);
+          }
+        }
+      }
+
+      // zombie AI
+      const playerPos=controls.getObject().position;
+      zombies.forEach(z=>{
+        const dist=z.position.distanceTo(playerPos);
+        if(dist>1.5){
+          z.lookAt(playerPos);
+          const dir=new THREE.Vector3().subVectors(playerPos,z.position).normalize();
+          z.position.add(dir.multiplyScalar(1.5*dt));
+        } else {
+          health-=10*dt; updateUI();
+          if(health<=0) gameOver();
+        }
+      });
+
+      updateUI();
+      renderer.render(scene,camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
